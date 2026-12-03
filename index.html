@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#1f2937">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Überstunden">
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; worker-src 'self'">
+
+    <title>Überstunden</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" href="icons/icon-180.png">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <main class="app-shell">
+        <header class="app-header">
+            <div>
+                <h1>Überstunden</h1>
+                <p class="subtitle">Lokale Erfassung und Monatsformular</p>
+            </div>
+            <div id="storageStatus" class="status-pill" aria-live="polite">Speicher wird geprüft …</div>
+        </header>
+
+        <section class="card" aria-labelledby="erfassungTitel">
+            <h2 id="erfassungTitel">Eintrag erfassen</h2>
+
+            <form id="entryForm" novalidate>
+                <div class="form-grid">
+                    <div class="field field-date">
+                        <label for="datum">Datum</label>
+
+                        <div id="datePickerWrap" class="date-row">
+                            <input type="date" id="datum" autocomplete="off">
+                            <button type="button" class="button button-secondary button-small" id="manualDateButton">
+                                Datum manuell eingeben
+                            </button>
+                        </div>
+
+                        <div id="manualDateWrap" class="date-row hidden">
+                            <input type="text" id="datumManuell" inputmode="numeric" autocomplete="off"
+                                   placeholder="TT.MM.JJJJ" aria-label="Datum manuell im Format TT.MM.JJJJ">
+                            <button type="button" class="button button-secondary button-small" id="calendarDateButton">
+                                Kalender verwenden
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label for="kategorie">Kategorie</label>
+                        <select id="kategorie">
+                            <option value="cat1">Zusatz- und Vertretungsunterricht</option>
+                            <option value="cat2">Überstunden nach d1 (Konferenzen, PK, Gespräch, etc.)</option>
+                            <option value="cat3">Zusätzliche Pausenaufsicht</option>
+                        </select>
+                    </div>
+
+                    <div class="field field-wide">
+                        <label for="bezeichnung">Bezeichnung</label>
+                        <input type="text" id="bezeichnung" maxlength="180" autocomplete="off"
+                               placeholder="z. B. Vertretung 10d für Meier">
+                    </div>
+
+                    <div class="field">
+                        <label for="anzahl" id="anzahlLabel">Unterrichtsstunden</label>
+                        <select id="anzahl"></select>
+                    </div>
+                </div>
+
+                <div id="formError" class="form-error hidden" role="alert"></div>
+
+                <div class="button-row">
+                    <button type="submit" class="button button-primary" id="speichernButton">Eintrag speichern</button>
+                    <button type="button" class="button button-secondary hidden" id="bearbeitenAbbrechenButton">
+                        Bearbeiten abbrechen
+                    </button>
+                </div>
+            </form>
+        </section>
+
+        <section class="card month-card" aria-labelledby="monatsUeberschrift">
+            <div class="month-nav">
+                <button type="button" class="button button-secondary" id="vorherigerMonat">← Vormonat</button>
+                <div class="month-title-wrap">
+                    <h2 id="monatsUeberschrift"></h2>
+                    <button type="button" class="text-button" id="aktuellerMonatButton">Zum aktuellen Monat</button>
+                </div>
+                <button type="button" class="button button-secondary" id="naechsterMonat">Nächster Monat →</button>
+            </div>
+
+            <div class="category-section" data-category="cat1">
+                <h3>Zusatz- und Vertretungsunterricht</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Datum</th>
+                                <th>Bezeichnung</th>
+                                <th class="numeric">Unterrichtsstunden</th>
+                                <th class="actions-col">Aktionen</th>
+                            </tr>
+                        </thead>
+                        <tbody id="listeKategorie1"></tbody>
+                    </table>
+                </div>
+                <p class="sum-line">Gesamt Zusatzunterricht: <strong id="summeKategorie1">0,00</strong></p>
+            </div>
+
+            <div class="category-section" data-category="cat2">
+                <h3>Überstunden nach d1 (Konferenzen, PK, Gespräch, etc.)</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Datum</th>
+                                <th>Bezeichnung</th>
+                                <th class="numeric">Unterrichtsstunden</th>
+                                <th class="actions-col">Aktionen</th>
+                            </tr>
+                        </thead>
+                        <tbody id="listeKategorie2"></tbody>
+                    </table>
+                </div>
+                <p class="sum-line">Gesamt nach D1: <strong id="summeKategorie2">0,00</strong></p>
+            </div>
+
+            <div class="category-section" data-category="cat3">
+                <h3>Zusätzliche Pausenaufsicht</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Datum</th>
+                                <th>Bezeichnung</th>
+                                <th class="numeric">Pausenaufsichten</th>
+                                <th class="actions-col">Aktionen</th>
+                            </tr>
+                        </thead>
+                        <tbody id="listeKategorie3"></tbody>
+                    </table>
+                </div>
+                <p class="sum-line">Gesamt zusätzliche Pausenaufsicht: <strong id="summeKategorie3">0</strong></p>
+            </div>
+
+            <div class="button-row month-actions">
+                <button type="button" class="button button-primary" id="pdfButton">PDF für diesen Monat erstellen</button>
+            </div>
+        </section>
+
+        <section class="card" aria-labelledby="sicherungTitel">
+            <h2 id="sicherungTitel">Datensicherung</h2>
+            <p class="help-text">
+                Die Einträge bleiben lokal auf diesem Gerät. Zusätzlich wird – wenn vom Browser unterstützt – nach Änderungen
+                eine private lokale Sicherheitskopie geschrieben. Für Gerätewechsel oder vor dem Löschen der App bitte ein Backup exportieren.
+            </p>
+
+            <div class="backup-status" id="backupStatus" aria-live="polite">Lokale Sicherheitskopie wird geprüft …</div>
+
+            <div class="button-row">
+                <button type="button" class="button button-secondary" id="backupExportButton">Backup exportieren</button>
+                <button type="button" class="button button-secondary" id="backupImportButton">Backup importieren</button>
+                <button type="button" class="button button-secondary" id="lokalesBackupWiederherstellenButton">
+                    Letzte lokale Sicherung wiederherstellen
+                </button>
+                <input type="file" id="backupFileInput" accept="application/json,.json" class="hidden">
+            </div>
+        </section>
+
+        <section class="card privacy-card" aria-labelledby="datenschutzTitel">
+            <h2 id="datenschutzTitel">Datenschutz</h2>
+            <p>
+                Diese App sendet keine Überstundendaten an einen Server. Es gibt keine Anmeldung, keine Werbung,
+                kein Tracking und keine Cloud-Synchronisation. PDF und Backup werden ausschließlich auf deinem Gerät erzeugt.
+            </p>
+        </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script src="app.js"></script>
+</body>
+</html>
