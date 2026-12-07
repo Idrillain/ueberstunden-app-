@@ -913,7 +913,7 @@ function validateBackupPayload(payload) {
     };
 }
 
-// ---------- PDF: eine DIN-A4-Seite, vollständig lokal ----------
+// ---------- PDF: DIN A4, bei Bedarf über mehrere Seiten ----------
 
 function createMonthlyPdf() {
     const monthEntries = eintraege
@@ -926,7 +926,7 @@ function createMonthlyPdf() {
     }
 
     try {
-        const pdfBytes = buildOnePagePdf(angezeigterMonat, monthEntries);
+        const pdfBytes = buildMonthlyPdf(angezeigterMonat, monthEntries);
         const blob = new Blob([pdfBytes], { type: "application/pdf" });
         downloadBlob(blob, `Überstunden ${monthName(angezeigterMonat)}.pdf`);
         showToast("PDF wurde erstellt.");
@@ -936,14 +936,22 @@ function createMonthlyPdf() {
     }
 }
 
-function buildOnePagePdf(monthKey, monthEntries) {
+function buildMonthlyPdf(monthKey, monthEntries) {
     const PAGE_W = 595.28;
     const PAGE_H = 841.89;
     const MARGIN = 28;
+    const BOTTOM_MARGIN = 30;
     const CONTENT_W = PAGE_W - MARGIN * 2;
     const DATE_W = 74;
     const AMOUNT_W = 92;
     const DESC_W = CONTENT_W - DATE_W - AMOUNT_W;
+
+    // Lesbare Standardwerte. Anders als früher wird bei Platzmangel
+    // nicht immer weiter verkleinert, sondern eine neue Seite begonnen.
+    const FONT_SIZE = 8.2;
+    const LINE_HEIGHT = 10.2;
+    const ROW_PADDING = 2.4;
+    const HEADER_H = LINE_HEIGHT + ROW_PADDING * 2;
 
     const sections = Object.keys(CATEGORY_CONFIG).map((category) => ({
         category,
@@ -951,132 +959,196 @@ function buildOnePagePdf(monthKey, monthEntries) {
         entries: monthEntries.filter((entry) => entry.category === category)
     }));
 
-    let fontSize = 8.5;
-    let lineHeight = 10.5;
-    let rowPadding = 2.6;
-    const minFontSize = 4.5;
+    const pages = [];
+    let commands = [];
+    let y = 0;
 
-    let layout;
-    while (true) {
-        layout = calculatePdfLayout(sections, {
-            fontSize,
-            lineHeight,
-            rowPadding,
-            descWidth: DESC_W
-        });
-
-        if (layout.totalHeight <= 708 || fontSize <= minFontSize) {
-            break;
-        }
-
-        fontSize -= 0.5;
-        lineHeight = Math.max(5.5, lineHeight - 0.55);
-        rowPadding = Math.max(1.2, rowPadding - 0.2);
-    }
-
-    if (layout.totalHeight > 716) {
-        throw new Error(
-            "Dieser Monat enthält zu viele bzw. zu lange Einträge für eine lesbare DIN-A4-Seite. " +
-            "Bitte einzelne Bezeichnungen etwas kürzen."
-        );
-    }
-
-    const commands = [];
-    const text = (value, x, yTop, size = fontSize, bold = false) => {
+    const text = (value, x, yTop, size = FONT_SIZE, bold = false) => {
         commands.push(pdfTextCommand(value, x, PAGE_H - yTop, size, bold));
     };
+
     const line = (x1, y1Top, x2, y2Top, width = 0.5) => {
         commands.push(`${formatPdfNumber(width)} w ${formatPdfNumber(x1)} ${formatPdfNumber(PAGE_H - y1Top)} m ${formatPdfNumber(x2)} ${formatPdfNumber(PAGE_H - y2Top)} l S\n`);
     };
+
     const rect = (x, yTop, width, height, lineWidth = 0.5) => {
         commands.push(`${formatPdfNumber(lineWidth)} w ${formatPdfNumber(x)} ${formatPdfNumber(PAGE_H - yTop - height)} ${formatPdfNumber(width)} ${formatPdfNumber(height)} re S\n`);
     };
 
-    // Kopfbereich
-    let y = 31;
-    text("Überstunden", MARGIN, y, 14, true);
-    text(monthName(monthKey), PAGE_W - MARGIN - 120, y, 11, true);
-    y += 22;
+    const finishPage = () => {
+        pages.push(commands.join(""));
+        commands = [];
+    };
 
-    text("Name:", MARGIN, y, 9.5, false);
-    line(MARGIN + 34, y + 2, MARGIN + 280, y + 2, 0.55);
-    y += 22;
+    const startPage = (firstPage = false) => {
+        y = 31;
+
+        if (firstPage) {
+            text("Überstunden", MARGIN, y, 14, true);
+            text(monthName(monthKey), PAGE_W - MARGIN - 120, y, 11, true);
+            y += 22;
+
+            text("Name:", MARGIN, y, 9.5, false);
+            line(MARGIN + 34, y + 2, MARGIN + 280, y + 2, 0.55);
+            y += 22;
+        } else {
+            text(`Überstunden - ${monthName(monthKey)}`, MARGIN, y, 10.5, true);
+            text("Fortsetzung", PAGE_W - MARGIN - 70, y, 8.5, false);
+            y += 18;
+        }
+    };
+
+    const hasSpace = (height) => y + height <= PAGE_H - BOTTOM_MARGIN;
+
+    const newPage = () => {
+        finishPage();
+        startPage(false);
+    };
+
+    const drawTableHeader = (config) => {
+        rect(MARGIN, y, CONTENT_W, HEADER_H, 0.6);
+        line(MARGIN + DATE_W, y, MARGIN + DATE_W, y + HEADER_H, 0.4);
+        line(MARGIN + DATE_W + DESC_W, y, MARGIN + DATE_W + DESC_W, y + HEADER_H, 0.4);
+
+        text("Datum", MARGIN + 4, y + ROW_PADDING + LINE_HEIGHT * 0.78, FONT_SIZE, true);
+        text("Bezeichnung", MARGIN + DATE_W + 4, y + ROW_PADDING + LINE_HEIGHT * 0.78, FONT_SIZE, true);
+        text(
+            config.mode === "thirds" ? "Unterrichtsstunden" : "Pausenaufsichten",
+            MARGIN + DATE_W + DESC_W + 4,
+            y + ROW_PADDING + LINE_HEIGHT * 0.78,
+            FONT_SIZE - 0.2,
+            true
+        );
+        y += HEADER_H;
+    };
+
+    const drawSectionStart = (config, continued = false) => {
+        const title = continued ? `${config.title} (Fortsetzung)` : config.title;
+        text(title, MARGIN, y, FONT_SIZE + 1.2, true);
+        y += LINE_HEIGHT + 2;
+        drawTableHeader(config);
+    };
+
+    const rowHeightFor = (entry) => {
+        const description = entry ? entry.description : "–";
+        const wrapped = wrapPdfText(description, DESC_W - 8, FONT_SIZE);
+        const height = Math.max(
+            LINE_HEIGHT + ROW_PADDING * 2,
+            wrapped.length * LINE_HEIGHT + ROW_PADDING * 2
+        );
+        return { wrapped, height };
+    };
+
+    const drawRow = (entry, wrapped, rowH) => {
+        rect(MARGIN, y, CONTENT_W, rowH, 0.4);
+        line(MARGIN + DATE_W, y, MARGIN + DATE_W, y + rowH, 0.35);
+        line(MARGIN + DATE_W + DESC_W, y, MARGIN + DATE_W + DESC_W, y + rowH, 0.35);
+
+        if (entry) {
+            text(formatDate(entry.date), MARGIN + 4, y + ROW_PADDING + LINE_HEIGHT * 0.78, FONT_SIZE, false);
+            wrapped.forEach((lineText, index) => {
+                text(
+                    lineText,
+                    MARGIN + DATE_W + 4,
+                    y + ROW_PADDING + LINE_HEIGHT * 0.78 + index * LINE_HEIGHT,
+                    FONT_SIZE,
+                    false
+                );
+            });
+            text(
+                formatUnits(entry),
+                MARGIN + DATE_W + DESC_W + 4,
+                y + ROW_PADDING + LINE_HEIGHT * 0.78,
+                FONT_SIZE,
+                false
+            );
+        } else {
+            text("–", MARGIN + DATE_W + 4, y + ROW_PADDING + LINE_HEIGHT * 0.78, FONT_SIZE, false);
+        }
+
+        y += rowH;
+    };
+
+    startPage(true);
 
     for (const section of sections) {
         const { category, config, entries } = section;
-        text(config.title, MARGIN, y, fontSize + 1.2, true);
-        y += lineHeight + 2;
-
-        // Tabellenkopf
-        const headerH = lineHeight + rowPadding * 2;
-        rect(MARGIN, y, CONTENT_W, headerH, 0.6);
-        line(MARGIN + DATE_W, y, MARGIN + DATE_W, y + headerH, 0.4);
-        line(MARGIN + DATE_W + DESC_W, y, MARGIN + DATE_W + DESC_W, y + headerH, 0.4);
-
-        text("Datum", MARGIN + 4, y + rowPadding + lineHeight * 0.78, fontSize, true);
-        text("Bezeichnung", MARGIN + DATE_W + 4, y + rowPadding + lineHeight * 0.78, fontSize, true);
-        text(config.mode === "thirds" ? "Unterrichtsstunden" : "Pausenaufsichten",
-            MARGIN + DATE_W + DESC_W + 4,
-            y + rowPadding + lineHeight * 0.78,
-            Math.max(fontSize - 0.3, 4.2),
-            true);
-        y += headerH;
-
         const rows = entries.length ? entries : [null];
-        for (const entry of rows) {
-            const description = entry ? entry.description : "–";
-            const wrapped = wrapPdfText(description, DESC_W - 8, fontSize);
-            const rowH = Math.max(lineHeight + rowPadding * 2, wrapped.length * lineHeight + rowPadding * 2);
+        const minimumSectionStart = LINE_HEIGHT + 2 + HEADER_H + LINE_HEIGHT + ROW_PADDING * 2;
 
-            rect(MARGIN, y, CONTENT_W, rowH, 0.4);
-            line(MARGIN + DATE_W, y, MARGIN + DATE_W, y + rowH, 0.35);
-            line(MARGIN + DATE_W + DESC_W, y, MARGIN + DATE_W + DESC_W, y + rowH, 0.35);
+        if (!hasSpace(minimumSectionStart)) {
+            newPage();
+        }
 
-            if (entry) {
-                text(formatDate(entry.date), MARGIN + 4, y + rowPadding + lineHeight * 0.78, fontSize, false);
-                wrapped.forEach((lineText, index) => {
-                    text(lineText, MARGIN + DATE_W + 4,
-                        y + rowPadding + lineHeight * 0.78 + index * lineHeight,
-                        fontSize, false);
-                });
-                text(formatUnits(entry), MARGIN + DATE_W + DESC_W + 4,
-                    y + rowPadding + lineHeight * 0.78, fontSize, false);
-            } else {
-                text("–", MARGIN + DATE_W + 4, y + rowPadding + lineHeight * 0.78, fontSize, false);
+        drawSectionStart(config, false);
+
+        for (let index = 0; index < rows.length; index += 1) {
+            const entry = rows[index];
+            const { wrapped, height: rowH } = rowHeightFor(entry);
+            const isLastRow = index === rows.length - 1;
+            const totalArea = 3 + LINE_HEIGHT + 9;
+            const required = rowH + (isLastRow ? totalArea : 0);
+
+            if (!hasSpace(required)) {
+                newPage();
+                drawSectionStart(config, true);
             }
 
-            y += rowH;
+            drawRow(entry, wrapped, rowH);
         }
 
         y += 3;
         const total = calculateCategoryTotal(category, monthKey);
-        text(`${config.totalLabel}: ${total}`, PAGE_W - MARGIN - 210, y + lineHeight * 0.75, fontSize + 0.4, true);
-        y += lineHeight + 9;
-    }
 
-    const stream = commands.join("");
-    return assemblePdf(stream, PAGE_W, PAGE_H);
-}
-
-function calculatePdfLayout(sections, options) {
-    const { fontSize, lineHeight, rowPadding, descWidth } = options;
-    let totalHeight = 0;
-
-    for (const section of sections) {
-        totalHeight += lineHeight + 2; // Kategorietitel
-        totalHeight += lineHeight + rowPadding * 2; // Tabellenkopf
-
-        const entries = section.entries.length ? section.entries : [null];
-        for (const entry of entries) {
-            const description = entry ? entry.description : "–";
-            const lines = wrapPdfText(description, descWidth - 8, fontSize).length;
-            totalHeight += Math.max(lineHeight + rowPadding * 2, lines * lineHeight + rowPadding * 2);
+        if (!hasSpace(LINE_HEIGHT + 9)) {
+            newPage();
+            text(`${config.title} - Summe`, MARGIN, y, FONT_SIZE + 0.8, true);
+            y += LINE_HEIGHT + 2;
         }
 
-        totalHeight += 3 + lineHeight + 9; // Summe + Abstand
+        text(
+            `${config.totalLabel}: ${total}`,
+            PAGE_W - MARGIN - 220,
+            y + LINE_HEIGHT * 0.75,
+            FONT_SIZE + 0.4,
+            true
+        );
+        y += LINE_HEIGHT + 9;
     }
 
-    return { totalHeight };
+    // Am Ende steht zusätzlich eine kompakte Gesamtübersicht. Die drei Kategorien
+    // werden weiterhin NICHT miteinander verrechnet; sie werden nur nebeneinander gezeigt.
+    const summaryTitleH = 18;
+    const summaryBoxH = 58;
+    if (!hasSpace(summaryTitleH + summaryBoxH)) {
+        newPage();
+    }
+
+    text("Gesamtübersicht", MARGIN, y, 10.5, true);
+    y += summaryTitleH;
+
+    const colW = CONTENT_W / 3;
+    rect(MARGIN, y, CONTENT_W, summaryBoxH, 0.6);
+    line(MARGIN + colW, y, MARGIN + colW, y + summaryBoxH, 0.4);
+    line(MARGIN + colW * 2, y, MARGIN + colW * 2, y + summaryBoxH, 0.4);
+
+    const summaryItems = [
+        { label: "Gesamt Zusatzunterricht", value: calculateCategoryTotal("cat1", monthKey) },
+        { label: "Gesamt nach D1", value: calculateCategoryTotal("cat2", monthKey) },
+        { label: "Gesamt Pausenaufsicht", value: calculateCategoryTotal("cat3", monthKey) }
+    ];
+
+    summaryItems.forEach((item, index) => {
+        const x = MARGIN + colW * index + 6;
+        const labelLines = wrapPdfText(item.label, colW - 12, 7.6);
+        labelLines.slice(0, 2).forEach((lineText, lineIndex) => {
+            text(lineText, x, y + 14 + lineIndex * 9, 7.6, true);
+        });
+        text(item.value, x, y + 45, 10, true);
+    });
+
+    finishPage();
+    return assemblePdfPages(pages, PAGE_W, PAGE_H);
 }
 
 function wrapPdfText(text, maxWidth, fontSize) {
@@ -1165,14 +1237,29 @@ function winAnsiHex(value) {
     return result;
 }
 
-function assemblePdf(contentStream, pageWidth, pageHeight) {
+function assemblePdfPages(contentStreams, pageWidth, pageHeight) {
     const objects = [];
     objects[1] = "<< /Type /Catalog /Pages 2 0 R >>";
-    objects[2] = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
-    objects[3] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${formatPdfNumber(pageWidth)} ${formatPdfNumber(pageHeight)}] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>`;
-    objects[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
-    objects[5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
-    objects[6] = `<< /Length ${byteLengthBinary(contentStream)} >>\nstream\n${contentStream}endstream`;
+
+    const fontRegularId = 3;
+    const fontBoldId = 4;
+    objects[fontRegularId] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+    objects[fontBoldId] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+
+    const pageIds = [];
+    let nextObjectId = 5;
+
+    for (const stream of contentStreams) {
+        const pageId = nextObjectId;
+        const contentId = nextObjectId + 1;
+        nextObjectId += 2;
+        pageIds.push(pageId);
+
+        objects[pageId] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${formatPdfNumber(pageWidth)} ${formatPdfNumber(pageHeight)}] /Resources << /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R >> >> /Contents ${contentId} 0 R >>`;
+        objects[contentId] = `<< /Length ${byteLengthBinary(stream)} >>\nstream\n${stream}endstream`;
+    }
+
+    objects[2] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`;
 
     let pdf = "%PDF-1.4\n%âãÏÓ\n";
     const offsets = [0];
