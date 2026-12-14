@@ -11,7 +11,7 @@
  * - PDF und exportierte Backups werden ausschließlich im Browser erzeugt.
  */
 
-const APP_VERSION = 1;
+const APP_VERSION = 2;
 const DB_NAME = "ueberstundenAppDB";
 const DB_VERSION = 1;
 const ENTRY_STORE = "entries";
@@ -37,7 +37,19 @@ const CATEGORY_CONFIG = {
         unitLabel: "Pausenaufsichten",
         totalLabel: "Gesamt zusätzliche Pausenaufsicht",
         mode: "whole"
+    },
+    cat4: {
+        title: "SIL",
+        unitLabel: "Unterrichtsstunden",
+        totalLabel: "Gesamt SIL",
+        mode: "thirds"
     }
+};
+
+const TEACHING_TYPE_CONFIG = {
+    regular: "Reguläre Zeit",
+    late: "Ab 7./8. Stunde",
+    holiday: "Ferienunterricht"
 };
 
 let db = null;
@@ -57,8 +69,17 @@ const manualDateButton = document.getElementById("manualDateButton");
 const calendarDateButton = document.getElementById("calendarDateButton");
 const bezeichnungInput = document.getElementById("bezeichnung");
 const kategorieSelect = document.getElementById("kategorie");
+const unterrichtsartField = document.getElementById("unterrichtsartField");
+const unterrichtsartSelect = document.getElementById("unterrichtsart");
+const dauerArtField = document.getElementById("dauerArtField");
+const dauerArtSelect = document.getElementById("dauerArt");
+const anzahlField = document.getElementById("anzahlField");
 const anzahlSelect = document.getElementById("anzahl");
 const anzahlLabel = document.getElementById("anzahlLabel");
+const uhrzeitField = document.getElementById("uhrzeitField");
+const uhrzeitVonInput = document.getElementById("uhrzeitVon");
+const uhrzeitBisInput = document.getElementById("uhrzeitBis");
+const uhrzeitErgebnis = document.getElementById("uhrzeitErgebnis");
 const speichernButton = document.getElementById("speichernButton");
 const bearbeitenAbbrechenButton = document.getElementById("bearbeitenAbbrechenButton");
 const formError = document.getElementById("formError");
@@ -71,9 +92,11 @@ const aktuellerMonatButton = document.getElementById("aktuellerMonatButton");
 const listeKategorie1 = document.getElementById("listeKategorie1");
 const listeKategorie2 = document.getElementById("listeKategorie2");
 const listeKategorie3 = document.getElementById("listeKategorie3");
+const listeKategorie4 = document.getElementById("listeKategorie4");
 const summeKategorie1 = document.getElementById("summeKategorie1");
 const summeKategorie2 = document.getElementById("summeKategorie2");
 const summeKategorie3 = document.getElementById("summeKategorie3");
+const summeKategorie4 = document.getElementById("summeKategorie4");
 
 const pdfButton = document.getElementById("pdfButton");
 const backupExportButton = document.getElementById("backupExportButton");
@@ -87,7 +110,8 @@ const toast = document.getElementById("toast");
 const listTargets = {
     cat1: listeKategorie1,
     cat2: listeKategorie2,
-    cat3: listeKategorie3
+    cat3: listeKategorie3,
+    cat4: listeKategorie4
 };
 
 // ---------- Start ----------
@@ -106,6 +130,7 @@ async function init() {
         eintraege = normalizeEntries(eintraege);
 
         fillAmountOptions();
+        updateEntryFields();
         monatAnzeigen();
         registerEvents();
         await updateStorageStatus();
@@ -120,7 +145,13 @@ async function init() {
 
 function registerEvents() {
     entryForm.addEventListener("submit", handleSave);
-    kategorieSelect.addEventListener("change", () => fillAmountOptions());
+    kategorieSelect.addEventListener("change", () => {
+        fillAmountOptions();
+        updateEntryFields();
+    });
+    dauerArtSelect.addEventListener("change", updateEntryFields);
+    uhrzeitVonInput.addEventListener("input", updateTimeCalculationHint);
+    uhrzeitBisInput.addEventListener("input", updateTimeCalculationHint);
 
     manualDateButton.addEventListener("click", () => setManualDateMode(true));
     calendarDateButton.addEventListener("click", () => setManualDateMode(false));
@@ -157,9 +188,16 @@ async function handleSave(event) {
     const date = getSelectedDate();
     const description = bezeichnungInput.value.trim();
     const category = kategorieSelect.value;
-    const units = Number(anzahlSelect.value);
+    const teachingType = category === "cat1" ? unterrichtsartSelect.value : null;
+    const durationMode = category === "cat3" ? "units" : dauerArtSelect.value;
+    const timeStart = durationMode === "time" ? uhrzeitVonInput.value : "";
+    const timeEnd = durationMode === "time" ? uhrzeitBisInput.value : "";
+    const timeResult = durationMode === "time" ? calculateRoundedThirdUnits(timeStart, timeEnd) : null;
+    const units = durationMode === "time" && timeResult ? timeResult.units : Number(anzahlSelect.value);
 
-    const validationMessage = validateEntryInput({ date, description, category, units });
+    const validationMessage = validateEntryInput({
+        date, description, category, teachingType, durationMode, timeStart, timeEnd, units
+    });
     if (validationMessage) {
         showFormError(validationMessage);
         return;
@@ -183,6 +221,10 @@ async function handleSave(event) {
                 month: date.slice(0, 7),
                 description,
                 category,
+                teachingType,
+                durationMode,
+                timeStart,
+                timeEnd,
                 units,
                 updatedAt: new Date().toISOString()
             };
@@ -197,6 +239,10 @@ async function handleSave(event) {
                 month: date.slice(0, 7),
                 description,
                 category,
+                teachingType,
+                durationMode,
+                timeStart,
+                timeEnd,
                 units,
                 createdAt: now,
                 updatedAt: now
@@ -218,7 +264,7 @@ async function handleSave(event) {
     }
 }
 
-function validateEntryInput({ date, description, category, units }) {
+function validateEntryInput({ date, description, category, teachingType, durationMode, timeStart, timeEnd, units }) {
     if (!isValidIsoDate(date)) {
         return "Bitte ein gültiges Datum angeben.";
     }
@@ -231,12 +277,23 @@ function validateEntryInput({ date, description, category, units }) {
         return "Bitte eine gültige Kategorie auswählen.";
     }
 
-    if (!Number.isInteger(units) || units < 1) {
-        return "Bitte eine gültige Anzahl auswählen.";
+    if (category === "cat1" && !TEACHING_TYPE_CONFIG[teachingType]) {
+        return "Bitte eine gültige Art des Unterrichts auswählen.";
     }
 
-    if ((category === "cat1" || category === "cat2") && units > 30) {
-        return "Für diese Kategorie sind höchstens 10,00 Unterrichtsstunden pro Eintrag vorgesehen.";
+    if (category !== "cat3" && durationMode === "time") {
+        const result = calculateRoundedThirdUnits(timeStart, timeEnd);
+        if (!result) {
+            return "Bitte eine gültige Start- und Endzeit angeben. Die Endzeit muss nach der Startzeit liegen.";
+        }
+    }
+
+    if (!Number.isInteger(units) || units < 1) {
+        return "Bitte eine gültige Dauer auswählen oder eingeben.";
+    }
+
+    if (CATEGORY_CONFIG[category].mode === "thirds" && units > 30) {
+        return "Pro Eintrag sind höchstens 10,00 Unterrichtsstunden vorgesehen.";
     }
 
     if (category === "cat3" && units > 20) {
@@ -257,7 +314,12 @@ function editEntry(id) {
     datumInput.value = entry.date;
     bezeichnungInput.value = entry.description;
     kategorieSelect.value = entry.category;
+    unterrichtsartSelect.value = entry.teachingType || "regular";
+    dauerArtSelect.value = entry.durationMode || "units";
+    uhrzeitVonInput.value = entry.timeStart || "";
+    uhrzeitBisInput.value = entry.timeEnd || "";
     fillAmountOptions(entry.units);
+    updateEntryFields();
 
     speichernButton.textContent = "Änderung speichern";
     bearbeitenAbbrechenButton.classList.remove("hidden");
@@ -275,7 +337,11 @@ function cancelEditing() {
     datumInput.value = "";
     datumManuellInput.value = "";
     hideFormError();
+    dauerArtSelect.value = "units";
+    uhrzeitVonInput.value = "";
+    uhrzeitBisInput.value = "";
     fillAmountOptions();
+    updateEntryFields();
 }
 
 function resetFormAfterSave() {
@@ -405,6 +471,97 @@ function formatUnits(entry) {
     return config.mode === "thirds" ? formatThirds(entry.units) : String(entry.units);
 }
 
+// ---------- Dynamische Eingabefelder und Uhrzeitberechnung ----------
+
+function updateEntryFields() {
+    const category = kategorieSelect.value;
+    const isTeaching = category === "cat1";
+    const isBreakDuty = category === "cat3";
+
+    unterrichtsartField.classList.toggle("hidden", !isTeaching);
+    dauerArtField.classList.toggle("hidden", isBreakDuty);
+
+    if (isBreakDuty) {
+        dauerArtSelect.value = "units";
+        anzahlField.classList.remove("hidden");
+        uhrzeitField.classList.add("hidden");
+    } else {
+        const useTime = dauerArtSelect.value === "time";
+        anzahlField.classList.toggle("hidden", useTime);
+        uhrzeitField.classList.toggle("hidden", !useTime);
+    }
+
+    updateTimeCalculationHint();
+}
+
+function calculateRoundedThirdUnits(startValue, endValue) {
+    const start = timeToMinutes(startValue);
+    const end = timeToMinutes(endValue);
+
+    if (start === null || end === null || end <= start) {
+        return null;
+    }
+
+    const actualMinutes = end - start;
+    const fullQuarters = Math.floor(actualMinutes / 15);
+    const remainder = actualMinutes % 15;
+    const roundedQuarters = fullQuarters + (remainder > 5 ? 1 : 0);
+    const roundedMinutes = roundedQuarters * 15;
+
+    if (roundedQuarters < 1 || roundedQuarters > 30) {
+        return null;
+    }
+
+    return {
+        units: roundedQuarters,
+        actualMinutes,
+        roundedMinutes
+    };
+}
+
+function timeToMinutes(value) {
+    if (!/^\d{2}:\d{2}$/.test(String(value))) {
+        return null;
+    }
+    const [hours, minutes] = value.split(":").map(Number);
+    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+        return null;
+    }
+    return hours * 60 + minutes;
+}
+
+function updateTimeCalculationHint() {
+    if (kategorieSelect.value === "cat3" || dauerArtSelect.value !== "time") {
+        return;
+    }
+
+    const result = calculateRoundedThirdUnits(uhrzeitVonInput.value, uhrzeitBisInput.value);
+    if (!result) {
+        uhrzeitErgebnis.textContent = "Bitte gültige Start- und Endzeit angeben.";
+        return;
+    }
+
+    const roundingText = result.actualMinutes === result.roundedMinutes
+        ? "ohne Rundung"
+        : `gerundet von ${result.actualMinutes} auf ${result.roundedMinutes} Minuten`;
+
+    uhrzeitErgebnis.textContent = `Berechnet: ${formatThirds(result.units)} Unterrichtsstunden (${roundingText}).`;
+}
+
+function teachingTypeLabel(entry) {
+    if (entry.category !== "cat1") {
+        return "";
+    }
+    return TEACHING_TYPE_CONFIG[entry.teachingType || "regular"] || TEACHING_TYPE_CONFIG.regular;
+}
+
+function descriptionForDisplay(entry) {
+    if (entry.category !== "cat1") {
+        return entry.description;
+    }
+    return `${teachingTypeLabel(entry)} – ${entry.description}`;
+}
+
 // ---------- Monatsansicht ----------
 
 function monatAnzeigen() {
@@ -441,6 +598,7 @@ function monatAnzeigen() {
     summeKategorie1.textContent = calculateCategoryTotal("cat1", angezeigterMonat);
     summeKategorie2.textContent = calculateCategoryTotal("cat2", angezeigterMonat);
     summeKategorie3.textContent = calculateCategoryTotal("cat3", angezeigterMonat);
+    summeKategorie4.textContent = calculateCategoryTotal("cat4", angezeigterMonat);
 }
 
 function createEntryRow(entry) {
@@ -450,7 +608,7 @@ function createEntryRow(entry) {
     dateCell.textContent = formatDate(entry.date);
 
     const descriptionCell = document.createElement("td");
-    descriptionCell.textContent = entry.description;
+    descriptionCell.textContent = descriptionForDisplay(entry);
 
     const unitsCell = document.createElement("td");
     unitsCell.className = "numeric";
@@ -655,7 +813,10 @@ async function migrateLocalStorageIfNeeded() {
 
 function normalizeLegacyEntry(oldEntry) {
     const date = oldEntry.date || oldEntry.datum;
-    const categoryMap = { "1": "cat1", "2": "cat2", cat1: "cat1", cat2: "cat2", cat3: "cat3" };
+    const categoryMap = {
+        "1": "cat1", "2": "cat2",
+        cat1: "cat1", cat2: "cat2", cat3: "cat3", cat4: "cat4"
+    };
     const category = categoryMap[oldEntry.category || oldEntry.kategorie];
     const units = Number(oldEntry.units ?? oldEntry.anzahl);
     const description = String(oldEntry.description ?? oldEntry.bezeichnung ?? "").trim();
@@ -671,6 +832,12 @@ function normalizeLegacyEntry(oldEntry) {
         month: date.slice(0, 7),
         description,
         category,
+        teachingType: category === "cat1" && TEACHING_TYPE_CONFIG[oldEntry.teachingType]
+            ? oldEntry.teachingType
+            : (category === "cat1" ? "regular" : null),
+        durationMode: oldEntry.durationMode === "time" && category !== "cat3" ? "time" : "units",
+        timeStart: typeof oldEntry.timeStart === "string" ? oldEntry.timeStart : "",
+        timeEnd: typeof oldEntry.timeEnd === "string" ? oldEntry.timeEnd : "",
         units,
         createdAt: oldEntry.createdAt || now,
         updatedAt: oldEntry.updatedAt || now
@@ -684,7 +851,7 @@ function normalizeEntries(entries) {
 }
 
 function entryFingerprint(entry) {
-    return [entry.date, entry.category, entry.description, entry.units].join("|");
+    return [entry.date, entry.category, entry.teachingType || "", entry.description, entry.units].join("|");
 }
 
 // ---------- Persistenter Speicher und automatische lokale Sicherung ----------
@@ -959,6 +1126,14 @@ function buildMonthlyPdf(monthKey, monthEntries) {
         entries: monthEntries.filter((entry) => entry.category === category)
     }));
 
+    const pdfCategoryTotal = (category) => {
+        const config = CATEGORY_CONFIG[category];
+        const totalUnits = monthEntries
+            .filter((entry) => entry.category === category)
+            .reduce((sum, entry) => sum + Number(entry.units), 0);
+        return config.mode === "thirds" ? formatThirds(totalUnits) : String(totalUnits);
+    };
+
     const pages = [];
     let commands = [];
     let y = 0;
@@ -1030,7 +1205,7 @@ function buildMonthlyPdf(monthKey, monthEntries) {
     };
 
     const rowHeightFor = (entry) => {
-        const description = entry ? entry.description : "–";
+        const description = entry ? descriptionForDisplay(entry) : "–";
         const wrapped = wrapPdfText(description, DESC_W - 8, FONT_SIZE);
         const height = Math.max(
             LINE_HEIGHT + ROW_PADDING * 2,
@@ -1098,7 +1273,7 @@ function buildMonthlyPdf(monthKey, monthEntries) {
         }
 
         y += 3;
-        const total = calculateCategoryTotal(category, monthKey);
+        const total = pdfCategoryTotal(category);
 
         if (!hasSpace(LINE_HEIGHT + 9)) {
             newPage();
@@ -1119,7 +1294,7 @@ function buildMonthlyPdf(monthKey, monthEntries) {
     // Am Ende steht zusätzlich eine kompakte Gesamtübersicht. Die drei Kategorien
     // werden weiterhin NICHT miteinander verrechnet; sie werden nur nebeneinander gezeigt.
     const summaryTitleH = 18;
-    const summaryBoxH = 58;
+    const summaryBoxH = 66;
     if (!hasSpace(summaryTitleH + summaryBoxH)) {
         newPage();
     }
@@ -1127,24 +1302,26 @@ function buildMonthlyPdf(monthKey, monthEntries) {
     text("Gesamtübersicht", MARGIN, y, 10.5, true);
     y += summaryTitleH;
 
-    const colW = CONTENT_W / 3;
+    const colW = CONTENT_W / 4;
     rect(MARGIN, y, CONTENT_W, summaryBoxH, 0.6);
     line(MARGIN + colW, y, MARGIN + colW, y + summaryBoxH, 0.4);
     line(MARGIN + colW * 2, y, MARGIN + colW * 2, y + summaryBoxH, 0.4);
+    line(MARGIN + colW * 3, y, MARGIN + colW * 3, y + summaryBoxH, 0.4);
 
     const summaryItems = [
-        { label: "Gesamt Zusatzunterricht", value: calculateCategoryTotal("cat1", monthKey) },
-        { label: "Gesamt nach D1", value: calculateCategoryTotal("cat2", monthKey) },
-        { label: "Gesamt Pausenaufsicht", value: calculateCategoryTotal("cat3", monthKey) }
+        { label: "Gesamt Zusatzunterricht", value: pdfCategoryTotal("cat1") },
+        { label: "Gesamt nach D1", value: pdfCategoryTotal("cat2") },
+        { label: "Gesamt Pausenaufsicht", value: pdfCategoryTotal("cat3") },
+        { label: "Gesamt SIL", value: pdfCategoryTotal("cat4") }
     ];
 
     summaryItems.forEach((item, index) => {
         const x = MARGIN + colW * index + 6;
         const labelLines = wrapPdfText(item.label, colW - 12, 7.6);
-        labelLines.slice(0, 2).forEach((lineText, lineIndex) => {
-            text(lineText, x, y + 14 + lineIndex * 9, 7.6, true);
+        labelLines.slice(0, 3).forEach((lineText, lineIndex) => {
+            text(lineText, x, y + 13 + lineIndex * 8.5, 7.2, true);
         });
-        text(item.value, x, y + 45, 10, true);
+        text(item.value, x, y + 55, 10, true);
     });
 
     finishPage();

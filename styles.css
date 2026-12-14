@@ -122,6 +122,43 @@ button:focus-visible {
     flex: 1;
 }
 
+.time-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.time-part {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.sub-label {
+    font-size: 0.86rem;
+    color: #5d6678;
+    font-weight: 600;
+}
+
+.calculation-hint {
+    margin: 8px 0 0;
+    font-weight: 650;
+    color: #273244;
+}
+
+.compact-help {
+    margin: 4px 0 0;
+    font-size: 0.84rem;
+}
+
+.entry-subtype {
+    display: inline-block;
+    margin-right: 6px;
+    font-size: 0.78rem;
+    font-weight: 650;
+    color: #475569;
+}
+
 .button-row {
     display: flex;
     flex-wrap: wrap;
@@ -348,5 +385,11 @@ th {
 
     .button {
         flex: 1 1 auto;
+    }
+}
+
+@media (max-width: 560px) {
+    .time-row {
+        grid-template-columns: 1fr 1fr;
     }
 }

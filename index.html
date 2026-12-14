@@ -55,6 +55,16 @@
                             <option value="cat1">Zusatz- und Vertretungsunterricht</option>
                             <option value="cat2">Überstunden nach d1 (Konferenzen, PK, Gespräch, etc.)</option>
                             <option value="cat3">Zusätzliche Pausenaufsicht</option>
+                            <option value="cat4">SIL</option>
+                        </select>
+                    </div>
+
+                    <div class="field hidden" id="unterrichtsartField">
+                        <label for="unterrichtsart">Art des Unterrichts</label>
+                        <select id="unterrichtsart">
+                            <option value="regular">Reguläre Zeit</option>
+                            <option value="late">Ab 7./8. Stunde</option>
+                            <option value="holiday">Ferienunterricht</option>
                         </select>
                     </div>
 
@@ -64,9 +74,33 @@
                                placeholder="z. B. Vertretung 10d für Meier">
                     </div>
 
-                    <div class="field">
+                    <div class="field" id="dauerArtField">
+                        <label for="dauerArt">Dauer eingeben als</label>
+                        <select id="dauerArt">
+                            <option value="units">Unterrichtsstunden auswählen</option>
+                            <option value="time">Uhrzeit angeben</option>
+                        </select>
+                    </div>
+
+                    <div class="field" id="anzahlField">
                         <label for="anzahl" id="anzahlLabel">Unterrichtsstunden</label>
                         <select id="anzahl"></select>
+                    </div>
+
+                    <div class="field field-wide hidden" id="uhrzeitField">
+                        <label>Uhrzeit</label>
+                        <div class="time-row">
+                            <div class="time-part">
+                                <label for="uhrzeitVon" class="sub-label">Von</label>
+                                <input type="time" id="uhrzeitVon" autocomplete="off">
+                            </div>
+                            <div class="time-part">
+                                <label for="uhrzeitBis" class="sub-label">Bis</label>
+                                <input type="time" id="uhrzeitBis" autocomplete="off">
+                            </div>
+                        </div>
+                        <p id="uhrzeitErgebnis" class="calculation-hint">Bitte Start- und Endzeit angeben.</p>
+                        <p class="help-text compact-help">Rundung: bis einschließlich 5 Minuten nach dem letzten 15-Minuten-Schritt wird abgerundet, ab 6 Minuten aufgerundet.</p>
                     </div>
                 </div>
 
@@ -143,6 +177,24 @@
                     </table>
                 </div>
                 <p class="sum-line">Gesamt zusätzliche Pausenaufsicht: <strong id="summeKategorie3">0</strong></p>
+            </div>
+
+            <div class="category-section" data-category="cat4">
+                <h3>SIL</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Datum</th>
+                                <th>Bezeichnung</th>
+                                <th class="numeric">Unterrichtsstunden</th>
+                                <th class="actions-col">Aktionen</th>
+                            </tr>
+                        </thead>
+                        <tbody id="listeKategorie4"></tbody>
+                    </table>
+                </div>
+                <p class="sum-line">Gesamt SIL: <strong id="summeKategorie4">0,00</strong></p>
             </div>
 
             <div class="button-row month-actions">
